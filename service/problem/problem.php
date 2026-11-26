@@ -21,7 +21,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
         $error = "邮箱格式不正确";
     }
-    elseif (strlen(trim($feedback)) > 300 || strlen(trim($feedback)) == 0) {
+    //修改：这里原来是统计字节数，也就是说一个汉字为3个字节，实际上最多只能输入一百个字。现在改为mb_strlen，统计字符数。
+    elseif (mb_strlen(trim($feedback)) > 300 || mb_strlen(trim($feedback)) == 0) {
         $error = "反馈内容不能为空，且不能超过300字";
     }
     else {

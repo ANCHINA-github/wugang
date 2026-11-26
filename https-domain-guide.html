@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Cloudflare Worker反向代理配置手册</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+body{background:#0f172a;color:#e2e8f0;padding:24px;max-width:1100px;margin:0 auto}
+h1{color:#38bdf8;margin-bottom:8px;font-size:28px}
+.subtitle{color:#94a3b8;margin-bottom:24px}
+.card{background:#1e293b;border-radius:14px;padding:20px;margin-bottom:20px;border:1px solid #334155}
+h2{color:#7dd3fc;margin-bottom:16px;font-size:20px}
+h3{color:#bae6fd;margin:14px 0 8px;font-size:17px}
+p,li{line-height:1.7;color:#cbd5e1;margin-bottom:8px}
+ul{padding-left:22px;margin-bottom:12px}
+.btn{display:inline-block;padding:10px 16px;border-radius:10px;border:none;background:#0284c7;color:#fff;cursor:pointer;text-decoration:none;margin:4px;font-size:14px}
+.btn:hover{background:#0369a1}
+.btn-copy{background:#059669}
+.btn-copy:hover{background:#047857}
+.btn-warning{background:#d97706}
+.btn-warning:hover{background:#b45309}
+pre{background:#0f172a;border:1px solid #334155;border-radius:10px;padding:14px;overflow-x:auto;color:#a5f3fc;margin:10px 0}
+code{font-family:Consolas,Monaco,monospace;font-size:13px}
+.tip{background:#1c3144;border-left:4px solid #38bdf8;padding:12px;border-radius:8px;margin:12px 0}
+.warn{background:#3b2818;border-left:4px solid #fbbf24;padding:12px;border-radius:8px;margin:12px 0}
+.success{background:#14342b;border-left:4px solid #22c55e;padding:12px;border-radius:8px;margin:12px 0}
+.danger{background:#381818;border-left:4px solid #ef4444;padding:12px;border-radius:8px;margin:12px 0}
+.flex-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+</style>
+</head>
+<body>
+<h1>Cloudflare Worker 反向代理配置手册</h1>
+<div class="subtitle">新域名 → 代理到源站，代理域名自带HTTPS绿锁，源站证书异常也不怕</div>
+
+<div class="card">
+<h2>🔗 快速跳转按钮</h2>
+<div class="flex-row">
+<a class="btn" target="_blank" href="https://www.dynadot.com/">打开 Dynadot</a>
+<a class="btn" target="_blank" href="https://dash.cloudflare.com/">打开 Cloudflare 控制台</a>
+<a class="btn" target="_blank" href="https://dash.cloudflare.com/?to=/:account/workers">Workers 管理页</a>
+<a class="btn" target="_blank" href="https://dash.cloudflare.com/?to=/:account/:zone/ssl-tls">SSL/TLS 设置页</a>
+<a class="btn" target="_blank" href="https://dash.cloudflare.com/?to=/:account/:zone/dns">DNS 设置页</a>
+</div>
+</div>
+
+<div class="card">
+<h2>📋 完整操作步骤</h2>
+<h3>第1步：Dynadot 修改域名 Nameserver</h3>
+<ul>
+<li>进入 Dynadot 找到目标域名</li>
+<li>修改 Nameserver 为：ns1.cloudflare.com、ns2.cloudflare.com</li>
+<li>保存，等待 NS 同步：十几分钟～4小时，最长24h</li>
+<li>不要保留 Dynadot 自带DNS记录</li>
+</ul>
+
+<h3>第2步：域名添加到 Cloudflare</h3>
+<ul>
+<li>Cloudflare 添加站点，输入域名，免费套餐</li>
+<li>等待域名验证完成，站点状态变为【活动】</li>
+<li>进入 SSL/TLS → 概述：加密模式设为 <b>灵活 Flexible</b></li>
+<li>开启：始终使用HTTPS、HTTP转HTTPS重定向</li>
+</ul>
+
+<h3>第3步：清空该站点全部DNS记录</h3>
+<ul>
+<li>DNS页面，删除所有A/AAAA/CNAME/TXT记录</li>
+<li>Worker自定义域名会内部托管解析，手动加记录会冲突</li>
+</ul>
+
+<h3>第4步：创建/编辑 Worker 脚本</h3>
+<ul>
+<li>复制下方代码，粘贴到Worker编辑器，保存部署</li>
+<li>每次更换后端源站，只修改 hostname 那一行</li>
+</ul>
+
+<h3>第5步：Worker绑定自定义域名</h3>
+<ul>
+<li>Worker → 设置 → 域和路由 → 添加自定义域</li>
+<li>填入你的代理域名，选择对应CF站点</li>
+<li>等待状态【已验证】，证书下发完成</li>
+<li>验证卡住就删掉这条，重新添加</li>
+</ul>
+
+<h3>第6步：测试方式</h3>
+<ul>
+<li>优先：手机流量 + 无痕窗口访问</li>
+<li>电脑：ipconfig /flushdns 刷新本地DNS缓存</li>
+<li>预期：代理域名HTTPS绿锁，显示源站内容</li>
+</ul>
+</div>
+
+<div class="card">
+<h2>📜 脚本代码（一键复制｜优化缓存版，缓解卡顿）</h2>
+<h3>版本A｜兼容源站证书异常（你现在成功的版本，推荐）</h3>
+<div class="flex-row">
+<button class="btn btn-copy" onclick="copyCodeA()">复制代码</button>
+</div>
+<pre id="codeA"><code>export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    url.protocol = "http:";
+    url.hostname = "an.kijk.top"; // 【修改这里，换成你的源站】
+
+    const headers = new Headers(request.headers);
+    headers.delete("cf-connecting-ip");
+    headers.delete("cf-ipcountry");
+
+    const newRequest = new Request(url, {
+      method: request.method,
+      headers: headers,
+      body: request.body,
+      redirect: "follow"
+    });
+
+    const cache = caches.default;
+    let response = await cache.match(newRequest);
+
+    if (!response) {
+      response = await fetch(newRequest);
+      if (request.method === "GET" && response.status === 200) {
+        response = new Response(response.body, response);
+        response.headers.set("Cache-Control", "s-maxage=120");
+        ctx.waitUntil(cache.put(newRequest, response.clone()));
+      }
+    }
+    return response;
+  }
+}</code></pre>
+
+<h3>版本B｜源站拥有正常可信SSL证书时使用</h3>
+<div class="flex-row">
+<button class="btn btn-copy" onclick="copyCodeB()">复制代码</button>
+</div>
+<pre id="codeB"><code>export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    url.hostname = "an.kijk.top"; // 【修改这里，换成你的源站】
+
+    const headers = new Headers(request.headers);
+    headers.delete("cf-connecting-ip");
+    headers.delete("cf-ipcountry");
+
+    const newRequest = new Request(url, {
+      method: request.method,
+      headers: headers,
+      body: request.body,
+      redirect: "follow"
+    });
+
+    const cache = caches.default;
+    let response = await cache.match(newRequest);
+
+    if (!response) {
+      response = await fetch(newRequest);
+      if (request.method === "GET" && response.status === 200) {
+        response = new Response(response.body, response);
+        response.headers.set("Cache-Control", "s-maxage=120");
+        ctx.waitUntil(cache.put(newRequest, response.clone()));
+      }
+    }
+    return response;
+  }
+}</code></pre>
+</div>
+
+<div class="card">
+<h2>⚠️ 重要踩坑注意事项 + 卡顿说明</h2>
+<div class="warn">
+✅ 核心大坑：SSL灵活模式只对A/CNAME记录生效！Worker的fetch请求不受面板SSL设置控制，必须在代码里写 url.protocol = "http:" 才不会报526
+</div>
+<div class="danger">
+⚠️ 卡顿说明：Worker代理天然比直连源站慢！数据要经过Cloudflare节点中转，免费Worker有CPU时长限制，国内访问CF海外节点延迟高。<br>追求速度优先使用【A记录+CF代理云朵开启+灵活SSL】方案，而不是Worker。
+</div>
+<ul>
+<li>不要手动在DNS面板添加CNAME/A记录，会和Worker自定义域名冲突</li>
+<li>网页内如果写死 https://源站域名 绝对链接，点击会跳转到原站，需要源站改成相对路径</li>
+<li>DNS同步、证书下发都有延迟，不要刚配置完就反复刷新测试</li>
+<li>526 = Cloudflare 连源站时SSL证书校验失败，用版本A脚本解决</li>
+<li>522 = Cloudflare 连不上源站服务器，检查源站防火墙、网络、端口</li>
+<li>缓存s-maxage=120代表缓存2分钟；内容经常更新可以改成60，静态站可以改成300</li>
+</ul>
+
+<div class="tip">
+💡 复用技巧：同一个Worker可以绑定多个自定义域名，适合批量代理；也可以一个域名单独一个Worker，方便分开管理。
+</div>
+<div class="success">
+✅ 对外用户访问你的代理域名：全程HTTPS + Cloudflare证书绿锁，安全。
+</div>
+</div>
+
+<script>
+function copyCodeA(){
+  const text = document.getElementById('codeA').innerText;
+  navigator.clipboard.writeText(text).then(()=>alert("版本A 复制成功！"))
+}
+function copyCodeB(){
+  const text = document.getElementById('codeB').innerText;
+  navigator.clipboard.writeText(text).then(()=>alert("版本B 复制成功！"))
+}
+</script>
+</body>
+</html>

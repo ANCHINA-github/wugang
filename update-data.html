@@ -196,6 +196,39 @@ body {
 
       <div class="tl-month-header">2026年11月</div>
 
+              <div class="tl-item">
+        <div class="tl-date"><div class="day">26</div><div class="month">Nov</div></div>
+        <div class="tl-dot"></div>
+        <div class="tl-body">
+          <div class="tl-version">v2.5.7</div>
+          <div class="tl-text"><strong>-bug修复：</strong><br>删减掉css文件中不必要的blur，防止出现页面闪烁等影响体验的现象</div>
+          <div class="tl-text"><strong>-功能改动：</strong><br>删除了?v=尖括号?php echo $staticVer; ?尖括号，不会再每次进入页面时都获取cssjs文件，减少负载</div>
+          <div class="tl-text"><strong>-删减/新增：</strong><br>主页面新增自定义背景图功能；新增“我的”页面全局自定义背景功能。</div>
+        </div>
+        </div>
+
+        <div class="tl-item">
+        <div class="tl-date"><div class="day">25</div><div class="month">Nov</div></div>
+        <div class="tl-dot"></div>
+        <div class="tl-body">
+          <div class="tl-version">v2.5.6</div>
+          <div class="tl-text"><strong>-bug修复：</strong><br>在反馈页面中，原本是统计字节数，也就是说一个汉字为3个字节，实际上最多只能输入一百个字。现在改为mb_strlen，统计字符数。</div>
+          <div class="tl-text"><strong>-功能改动：</strong><br>“我的”页面优化布局和显示逻辑</div>
+          <div class="tl-text"><strong>-删减/新增：</strong><br>更新了用户信息版块自定义背景功能</div>
+        </div>
+        </div>
+
+        <div class="tl-item">
+        <div class="tl-date"><div class="day">14</div><div class="month">Nov</div></div>
+        <div class="tl-dot"></div>
+        <div class="tl-body">
+          <div class="tl-version">v2.5.5</div>
+          <div class="tl-text"><strong>-bug修复：</strong><br>无</div>
+          <div class="tl-text"><strong>-功能改动：</strong><br>历史动态浏览页面中，新增了两个安全函数，两处图片删除改用 safeUnlinkImage()，所有文件路径用 __DIR__以及其他小改动；主页面置顶按钮优化，不再一直显示；tab栏离底部更近：bottom 改为了 10pt（手机端 8pt），胶囊高度缩为 46pt，下方的 iframe 留白从 85pt 缩减到了 68pt，点击隐藏后，小箭头按钮直接透明消失，整个导航栏平滑滑出屏幕，右侧的「恢复」按钮正常弹出；</div>
+          <div class="tl-text"><strong>-删减/新增：</strong><br>搜索建议词中新增多个关键词推荐；</div>
+        </div>
+        </div>
+
         <div class="tl-item">
         <div class="tl-date"><div class="day">2</div><div class="month">Nov</div></div>
         <div class="tl-dot"></div>

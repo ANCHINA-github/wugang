@@ -1,5 +1,41 @@
 <?php
-// ========== 处理删除评论请求（仅限帖子作者本人操作） ==========
+// ========== 图片路径安全校验 ==========
+function isSafeImagePath($path) {
+    if (empty($path) || !is_string($path)) return false;
+    if ($path[0] === '/' || $path[0] === '\\') return false;
+    if (preg_match('/^[A-Za-z]:[\\\\\/]/', $path)) return false;
+    if (strpos($path, '..') !== false) return false;
+
+    $absPath = __DIR__ . DIRECTORY_SEPARATOR . ltrim($path, '/\\');
+    $real = realpath($absPath);
+    if ($real === false) return false;
+
+    $allowedDirs = [
+        realpath(__DIR__ . '/img'),
+        realpath(__DIR__ . '/portrait-img'),
+        realpath(__DIR__ . '/uploads'),
+    ];
+    foreach ($allowedDirs as $dir) {
+        if ($dir && strpos($real, $dir . DIRECTORY_SEPARATOR) === 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function safeUnlinkImage($path) {
+    if (!isSafeImagePath($path)) {
+        error_log('[posts_history] 拒绝删除不安全的路径: ' . $path);
+        return false;
+    }
+    $absPath = __DIR__ . DIRECTORY_SEPARATOR . ltrim($path, '/\\');
+    if (!file_exists($absPath)) return false;
+    if (@unlink($absPath)) return true;
+    error_log('[posts_history] 删除文件失败: ' . $absPath);
+    return false;
+}
+
+// ========== 处理删除评论请求 ==========
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'delete_comment') {
     header('Content-Type: application/json');
     $pid   = trim($_POST['pid'] ?? '');
@@ -9,7 +45,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         echo json_encode(['status' => 'error', 'msg' => '参数错误']);
         exit;
     }
-    $postsFile = 'posts.json';
+    $postsFile = __DIR__ . '/posts.json';
     if (!file_exists($postsFile)) {
         echo json_encode(['status' => 'error', 'msg' => '数据文件不存在']);
         exit;
@@ -19,7 +55,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         echo json_encode(['status' => 'error', 'msg' => '数据读取失败']);
         exit;
     }
-    // 1. 定位帖子
     $postIndex = -1;
     foreach ($postsData as $index => $post) {
         if (isset($post['pid']) && $post['pid'] === $pid) {
@@ -31,16 +66,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         echo json_encode(['status' => 'error', 'msg' => '未找到该帖子']);
         exit;
     }
-    // 2. 权限校验：必须是该帖子的作者
     if (!isset($postsData[$postIndex]['pname']) || $postsData[$postIndex]['pname'] !== $pname) {
         echo json_encode(['status' => 'error', 'msg' => '您没有权限删除此帖的评论']);
         exit;
     }
-    // 3. 定位评论
     $comments = $postsData[$postIndex]['comments'] ?? [];
-    if (!is_array($comments)) {
-        $comments = [];
-    }
+    if (!is_array($comments)) $comments = [];
     $comIndex = -1;
     foreach ($comments as $index => $comment) {
         if (isset($comment['com_cid']) && $comment['com_cid'] === $cid) {
@@ -52,15 +83,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         echo json_encode(['status' => 'error', 'msg' => '未找到该评论']);
         exit;
     }
-    // 4. 收集该评论的图片（稍后物理删除）
     $imagesToDelete = $comments[$comIndex]['com_images'] ?? [];
-    if (!is_array($imagesToDelete)) {
-        $imagesToDelete = [];
-    }
-    // 5. 移除评论
+    if (!is_array($imagesToDelete)) $imagesToDelete = [];
+
     array_splice($comments, $comIndex, 1);
     $postsData[$postIndex]['comments'] = array_values($comments);
-    // 6. 保存数据
+
     $result = file_put_contents(
         $postsFile,
         json_encode($postsData, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE),
@@ -70,17 +98,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         echo json_encode(['status' => 'error', 'msg' => '删除失败，请重试']);
         exit;
     }
-    // 7. 删除评论图片文件
     foreach ($imagesToDelete as $imagePath) {
-        if (!empty($imagePath) && file_exists($imagePath)) {
-            @unlink($imagePath);
-        }
+        safeUnlinkImage($imagePath);
     }
-    // 8. 清除缓存
-    $postsCachePath = 'cache/posts_cache.json';
-    if (file_exists($postsCachePath)) {
-        @unlink($postsCachePath);
-    }
+    $postsCachePath = __DIR__ . '/cache/posts_cache.json';
+    if (file_exists($postsCachePath)) @unlink($postsCachePath);
+
     echo json_encode([
         'status'       => 'success',
         'msg'          => '评论已删除',
@@ -88,7 +111,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     ]);
     exit;
 }
-// ========== 处理删除帖子请求（自包含，不依赖 core.php） ==========
+
+// ========== 处理删除帖子请求 ==========
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'delete_post') {
     header('Content-Type: application/json');
     $pid = trim($_POST['pid'] ?? '');
@@ -97,7 +121,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         echo json_encode(['status' => 'error', 'msg' => '参数错误']);
         exit;
     }
-    $postsFile = 'posts.json';
+    $postsFile = __DIR__ . '/posts.json';
     if (!file_exists($postsFile)) {
         echo json_encode(['status' => 'error', 'msg' => '数据文件不存在']);
         exit;
@@ -125,36 +149,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         echo json_encode(['status' => 'error', 'msg' => '未找到该帖子']);
         exit;
     }
-    // 收集所有图片（帖子图片 + 评论图片）
     $imagesToDelete = $postToDelete['images'] ?? [];
+    if (!is_array($imagesToDelete)) $imagesToDelete = [];
     foreach ($postToDelete['comments'] ?? [] as $comment) {
         if (isset($comment['com_images']) && is_array($comment['com_images'])) {
             $imagesToDelete = array_merge($imagesToDelete, $comment['com_images']);
         }
     }
-    // 移除帖子
     array_splice($postsData, $foundIndex, 1);
-    // 保存数据
     $result = file_put_contents($postsFile, json_encode($postsData, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), LOCK_EX);
     if ($result === false) {
         echo json_encode(['status' => 'error', 'msg' => '删除失败，请重试']);
         exit;
     }
-    // 删除图片文件（可选）
     foreach ($imagesToDelete as $imagePath) {
-        if (file_exists($imagePath)) {
-            @unlink($imagePath);
-        }
+        safeUnlinkImage($imagePath);
     }
-    // 清除缓存（如果有）
-    $cacheDir = 'cache';
-    $postsCachePath = $cacheDir . '/posts_cache.json';
-    if (file_exists($postsCachePath)) {
-        unlink($postsCachePath);
-    }
+    $postsCachePath = __DIR__ . '/cache/posts_cache.json';
+    if (file_exists($postsCachePath)) @unlink($postsCachePath);
     echo json_encode(['status' => 'success', 'msg' => '帖子已永久删除']);
     exit;
 }
+
 // ========== 获取历史动态 ==========
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'get_my_posts' && isset($_POST['pname'])) {
     header('Content-Type: application/json');
@@ -163,7 +179,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         echo json_encode(['status' => 'error', 'msg' => '用户名不能为空']);
         exit;
     }
-    $postsFile = 'posts.json';
+    $postsFile = __DIR__ . '/posts.json';
     $myPosts = [];
     if (file_exists($postsFile)) {
         $content = file_get_contents($postsFile);
@@ -179,7 +195,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     echo json_encode(['status' => 'success', 'data' => $myPosts]);
     exit;
 }
-// ========== 显示页面 ==========
 $staticVer = time();
 ?>
 <!DOCTYPE html>
@@ -221,9 +236,7 @@ $staticVer = time();
             align-items: center;
             gap: 6px;
         }
-        .back-btn:hover {
-            background: var(--hover-bg);
-        }
+        .back-btn:hover { background: var(--hover-bg); }
         .history-title {
             font-size: 20px;
             font-weight: bold;
@@ -245,7 +258,6 @@ $staticVer = time();
             transition: opacity 0.3s ease, transform 0.3s ease;
             position: relative;
         }
-        /* 头部：flex布局，左侧头像+信息，右侧删除按钮 */
         .post-header {
             display: flex;
             align-items: center;
@@ -270,9 +282,7 @@ $staticVer = time();
             padding: 2px;
             background: conic-gradient(from 0deg, #ff6b6b, #feca57, #48dbfb, #ff6b6b);
         }
-        .post-user-info {
-            flex: 1;
-        }
+        .post-user-info { flex: 1; }
         .post-username {
             font-size: 14px;
             font-weight: 500;
@@ -302,7 +312,6 @@ $staticVer = time();
             white-space: pre-wrap;
             word-wrap: break-word;
         }
-        /* ===== 图片容器与自适应 ===== */
         .post-images-container {
             display: flex;
             flex-wrap: wrap;
@@ -310,7 +319,6 @@ $staticVer = time();
             gap: 6px;
             margin-bottom: 12px;
         }
-        /* 单图：按原比例完整显示；超长图超出最大高度时自动裁剪（保留顶部） */
         .post-image-item.single {
             width: 100%;
             max-width: 100%;
@@ -333,7 +341,6 @@ $staticVer = time();
             user-select: none;
             -webkit-user-drag: none;
         }
-        /* 多图：网格缩略图，统一正方形裁剪 */
         .post-image-item.multi {
             flex: 0 0 calc((100% - 12px) / 3);
             aspect-ratio: 1 / 1;
@@ -343,12 +350,8 @@ $staticVer = time();
             position: relative;
             background: var(--input-bg);
         }
-        .post-image-item.multi.m-2 {
-            flex: 0 0 calc((100% - 6px) / 2);
-        }
-        .post-image-item.multi.m-4 {
-            flex: 0 0 calc((100% - 6px) / 2);
-        }
+        .post-image-item.multi.m-2 { flex: 0 0 calc((100% - 6px) / 2); }
+        .post-image-item.multi.m-4 { flex: 0 0 calc((100% - 6px) / 2); }
         .post-image-item.multi .post-image {
             width: 100%;
             height: 100%;
@@ -357,7 +360,6 @@ $staticVer = time();
             user-select: none;
             -webkit-user-drag: none;
         }
-        /* 长图提示角标 */
         .image-long-hint {
             position: absolute;
             right: 6px;
@@ -381,9 +383,7 @@ $staticVer = time();
             color: var(--text-secondary);
             margin-bottom: 10px;
         }
-        .post-stats i {
-            margin-right: 4px;
-        }
+        .post-stats i { margin-right: 4px; }
         .comments-container {
             margin-top: 10px;
             border-top: 1px solid var(--glass-border);
@@ -403,9 +403,7 @@ $staticVer = time();
             border-bottom: 1px solid var(--glass-border);
             transition: opacity 0.25s ease, transform 0.25s ease;
         }
-        .comment-item:last-child {
-            border-bottom: none;
-        }
+        .comment-item:last-child { border-bottom: none; }
         .comment-avatar {
             width: 30px;
             height: 30px;
@@ -481,7 +479,6 @@ $staticVer = time();
             border-radius: 8px;
             border: 1px solid var(--glass-border);
         }
-        /* 评论删除按钮（红色文字） */
         .comment-delete-btn {
             background: none;
             border: none;
@@ -504,7 +501,6 @@ $staticVer = time();
             opacity: 0.4;
             cursor: not-allowed;
         }
-        /* 帖子删除按钮（红色文字） */
         .post-delete-btn {
             background: none;
             border: 1px solid var(--accent-red);
@@ -539,7 +535,6 @@ $staticVer = time();
             color: var(--text-secondary);
         }
 
-        /* ===== 提示框CSS ===== */
         .tips-notice {
             background: var(--glass-bg);
             backdrop-filter: blur(10px);
@@ -557,9 +552,7 @@ $staticVer = time();
             margin-top:2px;
             flex-shrink:0;
         }
-        .tips-text {
-            flex:1;
-        }
+        .tips-text { flex:1; }
         .tips-text strong {
             color: var(--text-primary);
             font-size:14px;
@@ -579,9 +572,7 @@ $staticVer = time();
             border-radius:6px;
             flex-shrink:0;
         }
-        .tips-close:hover {
-            background: var(--hover-bg);
-        }
+        .tips-close:hover { background: var(--hover-bg); }
 
         /* ===== 图片查看模态框 ===== */
         .image-modal {
@@ -629,11 +620,8 @@ $staticVer = time();
             justify-content: center;
             z-index: 100000;
             transition: background 0.2s;
-            -webkit-tap-highlight-color: transparent;
         }
-        .image-modal-close:hover {
-            background: rgba(255,255,255,0.3);
-        }
+        .image-modal-close:hover { background: rgba(255,255,255,0.3); }
         .image-modal-nav {
             position: fixed;
             top: 50%;
@@ -651,11 +639,8 @@ $staticVer = time();
             justify-content: center;
             z-index: 100000;
             transition: background 0.2s;
-            -webkit-tap-highlight-color: transparent;
         }
-        .image-modal-nav:hover {
-            background: rgba(255,255,255,0.3);
-        }
+        .image-modal-nav:hover { background: rgba(255,255,255,0.3); }
         .image-modal-nav.prev { left: 14px; }
         .image-modal-nav.next { right: 14px; }
         .image-modal-counter {
@@ -674,55 +659,175 @@ $staticVer = time();
             pointer-events: none;
         }
 
+        /* ===== 自定义确认对话框 ===== */
+        .confirm-overlay {
+            position: fixed;
+            inset: 0;
+            z-index: 100001;
+            background: rgba(0, 0, 0, 0.45);
+            -webkit-backdrop-filter: blur(8px);
+            backdrop-filter: blur(8px);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            padding: 24px;
+            opacity: 0;
+            transition: opacity 0.22s ease;
+        }
+        .confirm-overlay.active {
+            display: flex;
+            opacity: 1;
+        }
+        .confirm-dialog {
+            background: var(--card-bg, rgba(255,255,255,.88));
+            -webkit-backdrop-filter: blur(30px) saturate(180%);
+            backdrop-filter: blur(30px) saturate(180%);
+            border: 1px solid var(--glass-border, rgba(255,255,255,.5));
+            border-radius: 22px;
+            width: 100%;
+            max-width: 340px;
+            padding: 26px 22px 18px;
+            box-shadow: 0 20px 60px rgba(0,0,0,.32), 0 0 0 1px rgba(255,255,255,.06) inset;
+            transform: scale(0.9) translateY(12px);
+            transition: transform 0.3s cubic-bezier(.2,.8,.3,1.2);
+            text-align: center;
+        }
+        .confirm-overlay.active .confirm-dialog {
+            transform: scale(1) translateY(0);
+        }
+        .confirm-icon {
+            width: 60px;
+            height: 60px;
+            margin: 0 auto 16px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 26px;
+            background: rgba(255, 68, 68, 0.13);
+            color: var(--accent-red, #ff4444);
+        }
+        .confirm-icon.warning {
+            background: rgba(245, 158, 11, 0.13);
+            color: #f59e0b;
+        }
+        .confirm-icon.info {
+            background: rgba(79, 70, 229, 0.13);
+            color: #4f46e5;
+        }
+        .confirm-title {
+            font-size: 17px;
+            font-weight: 700;
+            color: var(--text-primary);
+            margin-bottom: 8px;
+        }
+        .confirm-desc {
+            font-size: 14px;
+            color: var(--text-secondary);
+            line-height: 1.6;
+            margin-bottom: 22px;
+            white-space: pre-wrap;
+            word-break: break-word;
+        }
+        .confirm-actions {
+            display: flex;
+            gap: 10px;
+        }
+        .confirm-actions button {
+            flex: 1;
+            padding: 12px;
+            border-radius: 14px;
+            font-size: 15px;
+            font-weight: 600;
+            font-family: inherit;
+            border: none;
+            cursor: pointer;
+            transition: background 0.2s, transform 0.1s, opacity 0.2s;
+        }
+        .confirm-cancel {
+            background: var(--input-bg, rgba(255,255,255,.6));
+            color: var(--text-primary);
+            border: 1px solid var(--glass-border, rgba(0,0,0,.08)) !important;
+        }
+        .confirm-cancel:hover { background: var(--hover-bg, rgba(0,0,0,.06)); }
+        .confirm-ok {
+            background: var(--accent-red, #ff4444);
+            color: #fff;
+            box-shadow: 0 4px 14px rgba(255, 68, 68, 0.3);
+        }
+        .confirm-ok:hover {
+            opacity: 0.92;
+            box-shadow: 0 6px 18px rgba(255, 68, 68, 0.4);
+        }
+        .confirm-ok:active,
+        .confirm-cancel:active {
+            transform: scale(0.97);
+        }
+
+        /* ===== Toast ===== */
+        .toast-stack {
+            position: fixed;
+            left: 50%;
+            bottom: calc(40px + env(safe-area-inset-bottom));
+            transform: translateX(-50%);
+            z-index: 200000;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 10px;
+            pointer-events: none;
+            width: 100%;
+            max-width: 400px;
+            padding: 0 20px;
+        }
+        .toast-item {
+            background: rgba(0, 0, 0, 0.85);
+            -webkit-backdrop-filter: blur(16px);
+            backdrop-filter: blur(16px);
+            color: #fff;
+            padding: 12px 20px;
+            border-radius: 24px;
+            font-size: 14px;
+            font-weight: 500;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            box-shadow: 0 8px 30px rgba(0,0,0,.4);
+            opacity: 0;
+            transform: translateY(12px) scale(0.96);
+            transition: opacity 0.25s ease, transform 0.25s ease;
+            max-width: 100%;
+            word-break: break-word;
+            box-sizing: border-box;
+        }
+        .toast-item.show {
+            opacity: 1;
+            transform: translateY(0) scale(1);
+        }
+        .toast-item i {
+            font-size: 15px;
+            flex-shrink: 0;
+        }
+        .toast-item.success i { color: #4ade80; }
+        .toast-item.error i { color: #f87171; }
+        .toast-item.info i { color: #93c5fd; }
+
         @media (max-width: 600px) {
-            body {
-                padding: 12px;
-            }
-            .post-card {
-                padding: 12px;
-            }
-            .post-avatar {
-                width: 36px;
-                height: 36px;
-            }
-            .post-content {
-                font-size: 14px;
-            }
-            .post-image-item.single {
-                max-height: min(320px, 55vh);
-            }
-            .post-image-item.multi {
-                flex: 0 0 calc((100% - 8px) / 3);
-            }
+            body { padding: 12px; }
+            .post-card { padding: 12px; }
+            .post-avatar { width: 36px; height: 36px; }
+            .post-content { font-size: 14px; }
+            .post-image-item.single { max-height: min(320px, 55vh); }
+            .post-image-item.multi { flex: 0 0 calc((100% - 8px) / 3); }
             .post-image-item.multi.m-2,
-            .post-image-item.multi.m-4 {
-                flex: 0 0 calc((100% - 4px) / 2);
-            }
-            .comment-avatar {
-                width: 26px;
-                height: 26px;
-            }
-            .history-title {
-                font-size: 18px;
-            }
-            .back-btn {
-                font-size: 14px;
-                padding: 6px 10px;
-            }
-            .post-delete-btn {
-                font-size: 12px;
-                padding: 5px 8px;
-            }
-            .comment-delete-btn {
-                font-size: 11px;
-                padding: 2px 3px;
-            }
-            .tips-notice {
-                padding:10px 12px;
-            }
-            .tips-text p {
-                font-size:12px;
-            }
+            .post-image-item.multi.m-4 { flex: 0 0 calc((100% - 4px) / 2); }
+            .comment-avatar { width: 26px; height: 26px; }
+            .history-title { font-size: 18px; }
+            .back-btn { font-size: 14px; padding: 6px 10px; }
+            .post-delete-btn { font-size: 12px; padding: 5px 8px; }
+            .comment-delete-btn { font-size: 11px; padding: 2px 3px; }
+            .tips-notice { padding:10px 12px; }
+            .tips-text p { font-size:12px; }
             .image-modal-nav {
                 width: 40px;
                 height: 40px;
@@ -735,7 +840,6 @@ $staticVer = time();
             }
         }
 
-        /* ===== 回到顶部按钮 ===== */
         .back-to-top-btn {
             position: fixed;
             bottom: 135px;
@@ -766,12 +870,8 @@ $staticVer = time();
             visibility: visible;
             transform: translateY(0);
         }
-        .back-to-top-btn:hover {
-            background: var(--hover-bg);
-        }
-        .back-to-top-btn:active {
-            transform: scale(0.95);
-        }
+        .back-to-top-btn:hover { background: var(--hover-bg); }
+        .back-to-top-btn:active { transform: scale(0.95); }
     </style>
 </head>
 <body>
@@ -783,7 +883,6 @@ $staticVer = time();
             <div class="history-title">我的历史动态</div>
         </div>
 
-        <!-- 动态不可编辑提示框 -->
         <div class="tips-notice">
             <i class="fas fa-info-circle"></i>
             <div class="tips-text">
@@ -800,7 +899,7 @@ $staticVer = time();
         </div>
     </div>
 
-    <!-- ===== 图片查看模态框 ===== -->
+    <!-- 图片查看模态框 -->
     <div class="image-modal" id="imageModal" aria-hidden="true">
         <button class="image-modal-close" onclick="closeImageModal()" aria-label="关闭">
             <i class="fas fa-times"></i>
@@ -815,7 +914,127 @@ $staticVer = time();
         <div class="image-modal-counter" id="modalCounter"></div>
     </div>
 
+    <!-- 自定义确认对话框 -->
+    <div class="confirm-overlay" id="confirmModal" aria-hidden="true">
+        <div class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmDesc">
+            <div class="confirm-icon" id="confirmIcon">
+                <i class="fas fa-exclamation-triangle"></i>
+            </div>
+            <h3 class="confirm-title" id="confirmTitle">确认操作</h3>
+            <p class="confirm-desc" id="confirmDesc"></p>
+            <div class="confirm-actions">
+                <button type="button" class="confirm-cancel" id="confirmCancel">取消</button>
+                <button type="button" class="confirm-ok" id="confirmOk">确定</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast 容器 -->
+    <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
     <script>
+        // ================= 自定义弹窗工具 =================
+        // 确认框：返回 Promise<boolean>，兼容 async/await
+        function showConfirm(opts) {
+            opts = opts || {};
+            return new Promise(function(resolve) {
+                var overlay = document.getElementById('confirmModal');
+                var iconEl  = document.getElementById('confirmIcon');
+                var titleEl = document.getElementById('confirmTitle');
+                var descEl  = document.getElementById('confirmDesc');
+                var okBtn   = document.getElementById('confirmOk');
+                var cancelBtn = document.getElementById('confirmCancel');
+
+                var type = opts.type || 'danger';
+                var icons = {
+                    danger:  'fa-exclamation-triangle',
+                    warning: 'fa-exclamation-circle',
+                    info:    'fa-info-circle'
+                };
+                iconEl.className = 'confirm-icon ' + type;
+                iconEl.innerHTML = '<i class="fas ' + (icons[type] || icons.danger) + '"></i>';
+
+                titleEl.textContent = opts.title || '确认操作';
+                descEl.textContent  = opts.message || '';
+                okBtn.textContent   = opts.okText || '确定';
+                cancelBtn.textContent = opts.cancelText || '取消';
+
+                // 按类型调整确认按钮颜色
+                if (type === 'info') {
+                    okBtn.style.background = '#4f46e5';
+                    okBtn.style.boxShadow = '0 4px 14px rgba(79,70,229,.3)';
+                } else if (type === 'warning') {
+                    okBtn.style.background = '#f59e0b';
+                    okBtn.style.boxShadow = '0 4px 14px rgba(245,158,11,.3)';
+                } else {
+                    okBtn.style.background = '';
+                    okBtn.style.boxShadow = '';
+                }
+
+                var done = false;
+                function finish(result) {
+                    if (done) return;
+                    done = true;
+                    overlay.classList.remove('active');
+                    overlay.setAttribute('aria-hidden', 'true');
+                    document.removeEventListener('keydown', onKey);
+                    okBtn.onclick = null;
+                    cancelBtn.onclick = null;
+                    overlay.onclick = null;
+                    resolve(result);
+                }
+
+                function onKey(e) {
+                    if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+                    else if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+                }
+
+                okBtn.onclick = function() { finish(true); };
+                cancelBtn.onclick = function() { finish(false); };
+                overlay.onclick = function(e) { if (e.target === overlay) finish(false); };
+                document.addEventListener('keydown', onKey);
+
+                overlay.classList.add('active');
+                overlay.setAttribute('aria-hidden', 'false');
+
+                // 让确认按钮自动获得焦点（键盘用户友好）
+                setTimeout(function() { try { okBtn.focus(); } catch(e) {} }, 50);
+            });
+        }
+
+        // Toast 提示
+        function showToast(msg, type) {
+            var stack = document.getElementById('toastStack');
+            if (!stack) return;
+            var item = document.createElement('div');
+            item.className = 'toast-item ' + (type || 'info');
+            var icons = {
+                success: 'fa-check-circle',
+                error:   'fa-times-circle',
+                info:    'fa-info-circle'
+            };
+            item.innerHTML = '<i class="fas ' + (icons[type] || icons.info) + '"></i><span></span>';
+            item.querySelector('span').textContent = msg;
+            stack.appendChild(item);
+            void item.offsetWidth;
+            item.classList.add('show');
+            setTimeout(function() {
+                item.classList.remove('show');
+                setTimeout(function() { item.remove(); }, 300);
+            }, 2400);
+        }
+
+        // 统一入口（优先用全局提示，否则用 Toast）
+        function showMessage(msg, type) {
+            if (typeof showGlobalTip === 'function') {
+                showGlobalTip(msg, type);
+            } else {
+                showToast(msg, type);
+            }
+        }
+        // ================= 弹窗工具结束 =================
+
+
         document.addEventListener('DOMContentLoaded', function() {
             const userInfo = JSON.parse(localStorage.getItem('userInfo'));
             if (!userInfo || !userInfo.pname) {
@@ -839,11 +1058,8 @@ $staticVer = time();
                         return;
                     }
                     let html = '';
-                    posts.forEach(post => {
-                        html += renderPostCard(post);
-                    });
+                    posts.forEach(post => { html += renderPostCard(post); });
                     listContainer.innerHTML = html;
-                    // 渲染完成后检测长图并显示提示
                     markLongImages();
                 } else {
                     listContainer.innerHTML = `<div class="empty-state">加载失败：${escapeHtml(result.msg || '未知错误')}</div>`;
@@ -855,7 +1071,6 @@ $staticVer = time();
             });
         });
 
-        // 只保留安全字符，防止注入到 onclick 属性中
         function safeId(v) {
             return String(v == null ? '' : v).replace(/[^0-9A-Za-z_\-]/g, '');
         }
@@ -971,7 +1186,6 @@ $staticVer = time();
             `;
         }
 
-        // 检测单图是否为长图，如是则添加"长图"提示角标
         function markLongImages() {
             document.querySelectorAll('.post-image-item.single').forEach(item => {
                 const img = item.querySelector('img');
@@ -980,7 +1194,6 @@ $staticVer = time();
                     if (!img.naturalWidth || !img.naturalHeight) return;
                     const ratio = img.naturalHeight / img.naturalWidth;
                     if (ratio > 1.3) {
-                        // 该图在容器里被裁剪了（容器最大高度有限）
                         const containerH = item.clientHeight;
                         const naturalH = item.clientWidth * ratio;
                         if (naturalH > containerH + 4 && !item.querySelector('.image-long-hint')) {
@@ -991,15 +1204,12 @@ $staticVer = time();
                         }
                     }
                 };
-                if (img.complete && img.naturalWidth > 0) {
-                    check();
-                } else {
-                    img.addEventListener('load', check, { once: true });
-                }
+                if (img.complete && img.naturalWidth > 0) check();
+                else img.addEventListener('load', check, { once: true });
             });
         }
 
-        // ---------- 图片查看模态框 ----------
+        // ---------- 图片查看 ----------
         let modalImages = [];
         let modalIndex = 0;
 
@@ -1049,12 +1259,10 @@ $staticVer = time();
             updateModalImage();
         }
 
-        // 点击背景关闭
         document.getElementById('imageModal').addEventListener('click', function(e) {
             if (e.target === this) closeImageModal();
         });
 
-        // 键盘支持
         document.addEventListener('keydown', function(e) {
             const modal = document.getElementById('imageModal');
             if (!modal.classList.contains('active')) return;
@@ -1063,8 +1271,8 @@ $staticVer = time();
             else if (e.key === 'ArrowRight') navImageModal(1);
         });
 
-        // ---------- 删除评论 ----------
-        function deleteComment(pid, cid) {
+        // ---------- 删除评论（自定义确认框） ----------
+        async function deleteComment(pid, cid) {
             if (!pid || !cid) {
                 showMessage('评论ID无效', 'error');
                 return;
@@ -1074,9 +1282,15 @@ $staticVer = time();
                 showMessage('请先登录', 'error');
                 return;
             }
-            if (!confirm('确定要删除这条评论吗？\n删除后不可恢复，评论图片也会一并删除！')) {
-                return;
-            }
+            const ok = await showConfirm({
+                type: 'danger',
+                title: '删除这条评论？',
+                message: '删除后不可恢复，评论图片也会一并删除。',
+                okText: '删除',
+                cancelText: '取消'
+            });
+            if (!ok) return;
+
             const item = document.querySelector(`.comment-item[data-cid="${cid}"]`);
             const btn = item ? item.querySelector('.comment-delete-btn') : null;
             if (btn) {
@@ -1120,7 +1334,6 @@ $staticVer = time();
             });
         }
 
-        // 同步更新评论计数；当评论数为 0 时移除评论区
         function updateCommentCount(card, delta) {
             if (!card) return;
             const countEls = card.querySelectorAll('.js-comment-count');
@@ -1141,8 +1354,8 @@ $staticVer = time();
             }
         }
 
-        // ---------- 删除帖子 ----------
-        function deletePost(pid) {
+        // ---------- 删除帖子（自定义确认框） ----------
+        async function deletePost(pid) {
             if (!pid) {
                 showMessage('帖子ID无效', 'error');
                 return;
@@ -1152,9 +1365,15 @@ $staticVer = time();
                 showMessage('请先登录', 'error');
                 return;
             }
-            if (!confirm('确定要永久删除此帖吗？\n删除后不可恢复，包括所有评论和图片！')) {
-                return;
-            }
+            const ok = await showConfirm({
+                type: 'danger',
+                title: '永久删除此帖？',
+                message: '删除后不可恢复，包括所有评论和图片。',
+                okText: '永久删除',
+                cancelText: '取消'
+            });
+            if (!ok) return;
+
             const btn = document.querySelector(`.post-delete-btn[onclick*="deletePost('${pid}')"]`);
             if (btn) {
                 btn.disabled = true;
@@ -1198,23 +1417,14 @@ $staticVer = time();
             });
         }
 
-        // ---------- 辅助 ----------
         function escapeHtml(text) {
             if (!text) return '';
             const div = document.createElement('div');
             div.textContent = text;
             return div.innerHTML;
         }
-        function showMessage(msg, type) {
-            if (typeof showGlobalTip === 'function') {
-                showGlobalTip(msg, type);
-            } else {
-                alert(msg);
-            }
-        }
     </script>
 
-    <!-- 回到顶部按钮 -->
     <button class="back-to-top-btn" id="backToTopBtn" title="回到顶部">
         <i class="fas fa-arrow-up"></i>
     </button>
@@ -1223,11 +1433,8 @@ $staticVer = time();
             var btn = document.getElementById('backToTopBtn');
             if (!btn) return;
             window.addEventListener('scroll', function() {
-                if (window.scrollY > 300) {
-                    btn.classList.add('visible');
-                } else {
-                    btn.classList.remove('visible');
-                }
+                if (window.scrollY > 300) btn.classList.add('visible');
+                else btn.classList.remove('visible');
             }, { passive: true });
             btn.addEventListener('click', function() {
                 window.scrollTo({ top: 0, behavior: 'smooth' });

@@ -220,8 +220,8 @@
             position: fixed;
             left: 0;
             right: 0;
-            bottom: 21pt;
-            height: 62pt;
+            bottom: 10pt; /* 修改：离底部更近 */
+            height: 54pt; /* 修改：高度缩小 */
             z-index: 10000;
             display: flex;
             justify-content: center;
@@ -234,6 +234,12 @@
 
         .glass-bottom-bar.hidden {
             transform: translateY(130%);
+        }
+
+        /* 修改：折叠状态下彻底隐藏折叠按钮，防止露出 */
+        .glass-bottom-bar.hidden .toggle-hide-btn {
+            opacity: 0;
+            pointer-events: none;
         }
 
         .bar-container {
@@ -253,7 +259,7 @@
             display: flex;
             align-items: center;
             justify-content: space-around;
-            height: 54pt;
+            height: 46pt; /* 修改：胶囊高度缩小 */
             border-radius: 60px;
 
             background-color: rgba(255, 255, 255, .42);
@@ -308,7 +314,7 @@
             cursor: pointer;
             z-index: 3;
             border-radius: 40px;
-            padding: 6px 0;
+            padding: 4px 0;
             transition: color .2s ease, transform .12s ease;
         }
         .tab-item .icon {
@@ -318,12 +324,12 @@
             line-height: 1;
         }
         .tab-item i {
-            font-size: 20pt;
+            font-size: 17pt; /* 修改：图标缩小 */
             filter: drop-shadow(0 1px 1px rgba(255, 255, 255, .75));
             transition: transform .22s cubic-bezier(.2, .9, .4, 1.3), color .2s ease;
         }
         .tab-item span {
-            font-size: 10pt;
+            font-size: 9pt; /* 修改：文字缩小 */
             font-weight: 500;
             letter-spacing: .5px;
             transition: color .2s ease;
@@ -364,8 +370,8 @@
         }
 
         .search-circle {
-            width: 52pt;
-            height: 52pt;
+            width: 44pt; /* 修改：按钮缩小 */
+            height: 44pt;
             border-radius: 50%;
             flex-shrink: 0;
             display: flex;
@@ -408,7 +414,7 @@
             transform: scale(.94);
         }
         .search-circle i {
-            font-size: 28pt;
+            font-size: 22pt; /* 修改：图标缩小 */
             color: #1c1c1e;
             filter: drop-shadow(0 1px 1px rgba(255, 255, 255, .75));
             position: relative;
@@ -433,7 +439,7 @@
             backdrop-filter: blur(18px) saturate(180%);
             cursor: pointer;
             z-index: 10001;
-            transition: transform .12s ease, background .2s ease;
+            transition: transform .12s ease, background .2s ease, opacity .2s ease; /* 增加过渡 */
         }
         .toggle-hide-btn:active { transform: scale(.9); }
         .toggle-hide-btn i { font-size: 13px; }
@@ -472,22 +478,24 @@
         }
         .nav-restore-btn i { font-size: 14px; }
 
+        /* 修改：移动端响应式尺寸同步缩小 */
         @media (max-width: 520px) {
-            .glass-bottom-bar { bottom: 18pt; }
-            .capsule { height: 50pt; }
-            .tab-item i { font-size: 18pt; }
-            .tab-item span { font-size: 9pt; }
-            .search-circle { width: 48pt; height: 48pt; }
-            .search-circle i { font-size: 26pt; }
-            .toggle-hide-btn { right: 14px; width: 32px; height: 32px; }
-        }
-        @media (max-width: 420px) {
-            .capsule { height: 46pt; }
+            .glass-bottom-bar { bottom: 8pt; height: 50pt; }
+            .capsule { height: 42pt; }
             .tab-item i { font-size: 16pt; }
             .tab-item span { font-size: 8.5pt; }
-            .search-circle { width: 44pt; height: 44pt; }
-            .search-circle i { font-size: 24pt; }
-            .toggle-hide-btn { width: 30px; height: 30px; }
+            .search-circle { width: 40pt; height: 40pt; }
+            .search-circle i { font-size: 20pt; }
+            .toggle-hide-btn { right: 12px; width: 28px; height: 28px; }
+        }
+        @media (max-width: 420px) {
+            .glass-bottom-bar { bottom: 6pt; height: 46pt; }
+            .capsule { height: 38pt; }
+            .tab-item i { font-size: 15pt; }
+            .tab-item span { font-size: 8pt; }
+            .search-circle { width: 36pt; height: 36pt; }
+            .search-circle i { font-size: 18pt; }
+            .toggle-hide-btn { width: 26px; height: 26px; }
             .nav-restore-btn { width: 26px; height: 50px; }
         }
 
@@ -615,8 +623,10 @@
     var tabItems    = Array.prototype.slice.call(document.querySelectorAll('.tab-item'));
 
     var MIN_SPLASH_TIME = 800;
-    var NAV_PAD_SHOWN   = '85pt';
-    var NAV_PAD_HIDDEN  = '20pt';
+    
+    // 修改：留白缩小，适应更矮的导航栏
+    var NAV_PAD_SHOWN   = '68pt'; 
+    var NAV_PAD_HIDDEN  = '12pt'; 
 
     var startTime        = Date.now();
     var firstLoadDone    = false;
@@ -845,7 +855,7 @@
 
 <script>
 (function () {
-    var VERSION = '202610102039';
+    var VERSION = '202611261640';
     try {
         var localVer = localStorage.getItem('site_version');
         if (localVer !== VERSION) {

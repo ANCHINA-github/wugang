@@ -54,5 +54,26 @@
         "portrait": "portrait-img\/custom_1781182642_1efd2602093058b6.jpg",
         "apply_time": "2026-07-31 05:18:08",
         "status": "pending"
+    },
+    {
+        "uid": "0000000035",
+        "pname": "吾知你知",
+        "portrait": "portrait-img\/c91.jpg",
+        "apply_time": "2026-10-12 14:24:20",
+        "status": "pending"
+    },
+    {
+        "uid": "0000000035",
+        "pname": "吾知你知",
+        "portrait": "portrait-img\/c91.jpg",
+        "apply_time": "2026-10-12 14:24:52",
+        "status": "pending"
+    },
+    {
+        "uid": "0000000035",
+        "pname": "吾知你知",
+        "portrait": "portrait-img\/c91.jpg",
+        "apply_time": "2026-10-12 14:24:56",
+        "status": "pending"
     }
 ]

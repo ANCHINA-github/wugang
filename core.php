@@ -342,6 +342,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     exit;
 }
 
+// 首页浏览背景图上传（登录/未登录都能用，只存 img/core_bkimg，完全不碰 root.json）
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'upload_core_background') {
+    header('Content-Type: application/json; charset=utf-8');
+
+    if (!isset($_FILES['background']) || $_FILES['background']['error'] === UPLOAD_ERR_NO_FILE) {
+        echo json_encode(['status' => 'error', 'msg' => '请选择一张背景图']); exit;
+    }
+
+    $f = $_FILES['background'];
+    if ($f['error'] !== UPLOAD_ERR_OK) { echo json_encode(['status' => 'error', 'msg' => '上传失败（错误码 ' . $f['error'] . '）']); exit; }
+    if ($f['size'] > 5 * 1024 * 1024)  { echo json_encode(['status' => 'error', 'msg' => '背景图不能超过 5MB']); exit; }
+
+    $info = @getimagesize($f['tmp_name']);
+    $allow = [IMAGETYPE_JPEG => 'jpg', IMAGETYPE_PNG => 'png', IMAGETYPE_GIF => 'gif', IMAGETYPE_WEBP => 'webp'];
+    if (!$info || !isset($allow[$info[2]])) { echo json_encode(['status' => 'error', 'msg' => '仅支持 JPG / PNG / GIF / WEBP']); exit; }
+
+    // 独立目录：img/core_bkimg，与「我的」页面的 img/profile_bkimg 完全分开
+    $bgDir = __DIR__ . '/img/core_bkimg';
+    if (!is_dir($bgDir) && !@mkdir($bgDir, 0755, true)) { echo json_encode(['status' => 'error', 'msg' => '背景目录创建失败']); exit; }
+    if (!is_writable($bgDir)) { echo json_encode(['status' => 'error', 'msg' => '背景目录不可写']); exit; }
+
+    $ext   = $allow[$info[2]];
+    $fname = 'core_' . time() . '_' . bin2hex(random_bytes(8)) . '.' . $ext;
+    $dest  = $bgDir . '/' . $fname;
+
+    if (!@move_uploaded_file($f['tmp_name'], $dest)) { echo json_encode(['status' => 'error', 'msg' => '背景保存失败']); exit; }
+
+    // 超过 1MB 自动压缩（用文件里已有的 compressImage 函数）
+    compressImage($dest);
+
+    $bgUrl = 'img/core_bkimg/' . $fname;
+
+    echo json_encode(['status' => 'success', 'msg' => '背景已更新', 'background' => $bgUrl]);
+    exit;
+}
+
 //获取帖子列表（分页）
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'get_posts') {
     $page = isset($_POST['page']) ? intval($_POST['page']) : 1;
@@ -1063,9 +1099,10 @@ if (!isset($staticVer)) {
 <?php endif; ?>
     <!-- 先加载 CSS（阻塞渲染，避免 FOUC），JS 用 defer 等 DOM 就绪后执行 -->
     <link rel="stylesheet" href="/repository/awesome/css/all.min.css" onerror="this.href='https://cdn.staticfile.org/font-awesome/6.4.0/css/all.min.css'">
-    <link rel="stylesheet" href="/repository/main.css?v=<?php echo $staticVer; ?>">
-    <script src="/repository/main.js?v=<?php echo $staticVer; ?>" defer></script>
-    <!--?v=尖括号?php echo $staticVer; ?尖括号是用来保证JS文件和CSS文件的版本处于最新，但是要在上文定义它-->
+    <link rel="stylesheet" href="/repository/main.css">
+    <script src="/repository/main.js" defer></script>
+    <!--2026年11月26日删除 ?v=尖括号?php echo $staticVer; ?尖括号 因为已经足够成熟 没有隐藏的问题出现-->
+    <!--?v=尖括号?php echo $staticVer; ?尖括号是用来保证JS文件和CSS文件的版本每次刷新都强制获取最新文件，但是要在上文定义它-->
     <style>
         /* 搜索框清除按钮样式 */
         .search-area {
@@ -1168,8 +1205,71 @@ if (!isset($staticVer)) {
     right: 18px;
   }
 }
+/* ============ 首页浏览背景样式 ============ */
+body.has-user-bg {
+    background-image: var(--user-bg-img) !important;
+    background-size: cover !important;
+    background-position: center !important;
+    background-repeat: no-repeat !important;
+    background-attachment: fixed !important;
+}
+body.has-user-bg::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: linear-gradient(180deg,
+        rgba(255, 251, 214, 0.04) 0%,
+        rgba(255, 251, 214, 0.15) 100%);
+    transition: background 0.3s ease;
+}
+@media (prefers-color-scheme: dark) {
+    body.has-user-bg::before {
+        background: linear-gradient(180deg,
+            rgba(18, 18, 18, 0.55) 0%,
+            rgba(18, 18, 18, 0.78) 100%);
+    }
+}
     </style>
 </head>
+<!-- 置顶按钮独立控制脚本（不依赖 main.js） -->
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const topIcon = document.getElementById('topIcon');
+    if (!topIcon) return;
+
+    // 1. 点击事件（替代原来 main.js 里的点击）
+    topIcon.addEventListener('click', function() {
+        window.scrollTo({
+            top: 0,
+            behavior: 'smooth'
+        });
+    });
+
+    // 2. 滚动监听（节流控制，性能更好）
+    let ticking = false;
+    function updateTopBtnVisibility() {
+        if (window.scrollY > 300) {
+            topIcon.classList.add('visible');
+        } else {
+            topIcon.classList.remove('visible');
+        }
+        ticking = false;
+    }
+
+    // 初始化检查一次
+    updateTopBtnVisibility();
+
+    // 监听滚动
+    window.addEventListener('scroll', function() {
+        if (!ticking) {
+            window.requestAnimationFrame(updateTopBtnVisibility);
+            ticking = true;
+        }
+    }, { passive: true });
+});
+</script>
 <body>
     <!-- 页面加载遮罩：JS 初始化完成后消失，避免 CSS/JS 未就绪时的布局抖动 -->
     <div id="appLoading" aria-hidden="true">
@@ -1528,6 +1628,44 @@ if (!isset($staticVer)) {
     </div>
 </div>
 
+<!-- 首页浏览背景设置弹层（登录/未登录都能用） -->
+<div class="modal-mask" id="bgSettingModal" style="z-index: 307;">
+    <div class="modal-content">
+        <button class="modal-close-btn" id="bgSettingClose"></button>
+        <h3 class="modal-title">自定义浏览背景</h3>
+
+        <div id="bgPreviewBox"
+             style="position: relative; width: 100%; aspect-ratio: 16/9; border-radius: 10px;
+                    overflow: hidden; cursor: pointer; margin: 12px 0;
+                    background: var(--input-bg); border: 1px solid var(--glass-border);">
+            <img id="bgPreviewImg" src="" alt="背景预览"
+                 style="width: 100%; height: 100%; object-fit: cover; object-position: center; display: none;"
+                 draggable="false">
+            <div id="bgPreviewHint"
+                 style="position: absolute; inset: 0; display: flex; align-items: center;
+                        justify-content: center; color: var(--text-tertiary); font-size: 13px; pointer-events: none;">
+                <div style="text-align: center;">
+                    <i class="fas fa-image" style="font-size: 32px; margin-bottom: 8px; display: block;"></i>
+                    <div>点击选择图片</div>
+                </div>
+            </div>
+        </div>
+
+        <input type="file" id="bgFileInput" accept="image/*" style="display: none;">
+
+        <p style="font-size: 12px; color: var(--text-tertiary); text-align: center; margin-bottom: 10px;">
+            支持 JPG / PNG / GIF / WEBP，不超过 5MB，保存后仅在本设备生效
+        </p>
+
+        <button type="button" class="btn" id="bgSaveBtn">保存背景</button>
+        <button type="button" class="btn" id="bgResetBtn"
+                style="margin-top: 8px; background: transparent; color: var(--text-secondary); border: 1px solid var(--glass-border);">
+            恢复默认
+        </button>
+        <div class="modal-tip" id="bgSettingTip"></div>
+    </div>
+</div>
+
     <!-- 主内容区 -->
     <div class="container" >
         <!-- 导航 section1 -->
@@ -1708,7 +1846,7 @@ if (!isset($staticVer)) {
                 <!-- 推荐搜索标签区域 -->
                 <div class="recommend-search-area">
                 <div id="top-notice" class="top-notice">
-                <div class="top-notice-text"><strong>提示：双击图片能开关图片详情·双击动态进入阅读模式（轻触关闭）</strong></div>
+                <div class="top-notice-text"><strong>你好，请点击我继续</strong></div>
                 </div>
                 <div class="recommend-header">
                     <div class="recommend-title">
@@ -1721,12 +1859,26 @@ if (!isset($staticVer)) {
                     </button>
                 </div>
                 <div class="recommend-tags-container collapsed" id="recommendTagsContainer">
-                    <div class="recommend-tag" data-keyword="故事集">#故事集#</div>
-                    <div class="recommend-tag" data-keyword="分享">#分享#</div>
-                    <div class="recommend-tag" data-keyword="交友">#交友#</div>
-                    <div class="recommend-tag" data-keyword="投稿">#投稿#</div>
-                    <div class="recommend-tag" data-keyword="emo">#emo#</div>
-                    <div class="recommend-tag" data-keyword="游戏">#游戏#</div>
+<div class="recommend-tag" data-keyword="日常">#日常#</div>
+<div class="recommend-tag" data-keyword="情感">#情感#</div>
+<div class="recommend-tag" data-keyword="美食">#美食#</div>
+<div class="recommend-tag" data-keyword="旅行">#旅行#</div>
+<div class="recommend-tag" data-keyword="摄影">#摄影#</div>
+<div class="recommend-tag" data-keyword="萌宠">#萌宠#</div>
+<div class="recommend-tag" data-keyword="音乐">#音乐#</div>
+<div class="recommend-tag" data-keyword="电影">#电影#</div>
+<div class="recommend-tag" data-keyword="读书">#读书#</div>
+<div class="recommend-tag" data-keyword="穿搭">#穿搭#</div>
+<div class="recommend-tag" data-keyword="健身">#健身#</div>
+<div class="recommend-tag" data-keyword="手工">#手工#</div>
+<div class="recommend-tag" data-keyword="搞笑">#搞笑#</div>
+<div class="recommend-tag" data-keyword="职场">#职场#</div>
+<div class="recommend-tag" data-keyword="追星">#追星#</div>
+<div class="recommend-tag" data-keyword="动漫">#动漫#</div>
+<div class="recommend-tag" data-keyword="学习">#学习#</div>
+<div class="recommend-tag" data-keyword="求助">#求助#</div>
+<div class="recommend-tag" data-keyword="心情">#心情#</div>
+<div class="recommend-tag" data-keyword="吐槽">#吐槽#</div>
                     
                 </div>
                 </div>
@@ -1772,16 +1924,20 @@ if (!isset($staticVer)) {
     <div id="postTipOverlay" class="post-tip-overlay">
     <div class="liquid-glass-tip">
     <div class="tip-arrow"></div>
-    <p>点击折叠按钮切换栏（轻触关闭）</p>
+    <p>发布你的第一条动态喵~</p>
     </div>
     </div>
 
     <!-- 右下角固定图标 -->
     <div class="fixed-icons" style="z-index: 304;">
+        <div class="fixed-icon" id="bgSettingBtn" title="自定义浏览背景">
+            <i class="fas fa-image"></i>
+        </div>
         <div class="fixed-icon top-icon" id="topIcon"></div>
         <div class="fixed-icon post-btn" id="publishPostBtn"></div>
     </div>
-    <script>
+
+<script>
 // 搜索框一键清除功能
 document.addEventListener('DOMContentLoaded', function() {
     const searchInput = document.getElementById('postSearch');
@@ -1998,6 +2154,168 @@ document.addEventListener('DOMContentLoaded', function() {
         originalPerformSearch.call(this, keyword);
     };
 });
+</script>
+<script>
+(function () {
+    var API_URL = window.location.pathname;
+    var MAX_SIZE = 5 * 1024 * 1024;
+    var LS_KEY = 'coreBkImg';   // localStorage 键名，纯本设备存储，不写 root.json
+    var DEFAULT_BG = 'img/core_bkimg/default_bg.jpg';   // ← 新增：默认背景图
+
+    // 应用背景（用 CSS 变量 + body class 覆盖 main.css 里的 body 背景）
+    function applyBackground(bg) {
+        if (bg) {
+            var safe = String(bg).replace(/"/g, '\\"').replace(/[\r\n]/g, '');
+            document.documentElement.style.setProperty('--user-bg-img', 'url("' + safe + '")');
+            document.body.classList.add('has-user-bg');
+        } else {
+            document.documentElement.style.removeProperty('--user-bg-img');
+            document.body.classList.remove('has-user-bg');
+        }
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        var btn = document.getElementById('bgSettingBtn');
+        if (!btn) return;
+
+        // ============ 1. 页面加载时应用已保存的背景（无则用默认图） ============
+        var savedBg = DEFAULT_BG;
+        try { savedBg = localStorage.getItem(LS_KEY) || DEFAULT_BG; } catch (e) {}
+        applyBackground(savedBg);
+
+        // ============ 2. 弹层逻辑 ============
+        var modal       = document.getElementById('bgSettingModal');
+        var closeBtn    = document.getElementById('bgSettingClose');
+        var previewBox  = document.getElementById('bgPreviewBox');
+        var previewImg  = document.getElementById('bgPreviewImg');
+        var previewHint = document.getElementById('bgPreviewHint');
+        var fileInput   = document.getElementById('bgFileInput');
+        var saveBtn     = document.getElementById('bgSaveBtn');
+        var resetBtn    = document.getElementById('bgResetBtn');
+        var tip         = document.getElementById('bgSettingTip');
+
+        if (!modal) return;
+
+        var pendingFile = null;
+        var pendingUrl  = null;
+
+        function setTip(msg, ok) {
+            if (!tip) return;
+            tip.textContent = msg || '';
+            tip.className = 'modal-tip' + (ok ? ' success-tip' : '');
+        }
+
+        function openModal() {
+            pendingFile = null;
+            if (pendingUrl) { URL.revokeObjectURL(pendingUrl); pendingUrl = null; }
+            fileInput.value = '';
+
+            var cur = '';
+            try { cur = localStorage.getItem(LS_KEY) || ''; } catch (e) {}
+
+            if (cur) {
+                previewImg.src = cur;
+                previewImg.style.display = 'block';
+                previewHint.style.display = 'none';
+            } else {
+                previewImg.removeAttribute('src');
+                previewImg.style.display = 'none';
+                previewHint.style.display = 'flex';
+            }
+            setTip('');
+            modal.classList.add('show');
+            document.body.style.overflow = 'hidden';
+        }
+
+        function closeModal() {
+            if (pendingUrl) { URL.revokeObjectURL(pendingUrl); pendingUrl = null; }
+            pendingFile = null;
+            fileInput.value = '';
+            setTip('');
+            modal.classList.remove('show');
+            document.body.style.overflow = '';
+        }
+
+        btn.addEventListener('click', openModal);
+
+        if (closeBtn) closeBtn.addEventListener('click', closeModal);
+
+        modal.addEventListener('click', function (e) {
+            if (e.target === modal) closeModal();
+        });
+
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape' && modal.classList.contains('show')) closeModal();
+        });
+
+        if (previewBox) previewBox.addEventListener('click', function () { fileInput.click(); });
+
+        if (fileInput) fileInput.addEventListener('change', function (e) {
+            var f = e.target.files && e.target.files[0];
+            if (!f) return;
+
+            if (!/^image\//.test(f.type)) { setTip('请选择图片文件'); fileInput.value = ''; return; }
+            if (f.size > MAX_SIZE)        { setTip('图片不能超过 5MB'); fileInput.value = ''; return; }
+
+            if (pendingUrl) URL.revokeObjectURL(pendingUrl);
+            pendingUrl = URL.createObjectURL(f);
+            pendingFile = f;
+            previewImg.src = pendingUrl;
+            previewImg.style.display = 'block';
+            previewHint.style.display = 'none';
+            setTip('');
+        });
+
+        // ============ 3. 保存 ============
+        if (saveBtn) saveBtn.addEventListener('click', function () {
+            if (!pendingFile) { setTip('请先点击上方区域选择图片'); return; }
+
+            var fd = new FormData();
+            fd.append('action', 'upload_core_background');
+            fd.append('background', pendingFile);
+
+            saveBtn.disabled = true;
+            saveBtn.textContent = '保存中…';
+            setTip('');
+
+            fetch(API_URL, { method: 'POST', body: fd, credentials: 'same-origin' })
+                .then(function (r) {
+                    return r.text().then(function (t) {
+                        var d;
+                        try { d = JSON.parse(t); }
+                        catch (err) { throw new Error('服务器返回异常'); }
+                        return d;
+                    });
+                })
+                .then(function (d) {
+                    if (!d || d.status !== 'success') throw new Error((d && d.msg) || '保存失败');
+
+                    // 只写 localStorage，绝不碰 root.json
+                    try { localStorage.setItem(LS_KEY, d.background); } catch (e) {}
+                    applyBackground(d.background);
+
+                    saveBtn.disabled = false;
+                    saveBtn.textContent = '保存背景';
+                    setTip('背景已更新', true);
+
+                    setTimeout(closeModal, 700);
+                })
+                .catch(function (err) {
+                    saveBtn.disabled = false;
+                    saveBtn.textContent = '保存背景';
+                    setTip(err && err.message ? err.message : '网络错误，请稍后重试');
+                });
+        });
+
+        // ============ 4. 恢复默认 ============
+        if (resetBtn) resetBtn.addEventListener('click', function () {
+            try { localStorage.removeItem(LS_KEY); } catch (e) {}
+            applyBackground(DEFAULT_BG);               // ← 改成默认图
+            setTip('已恢复默认背景', true);
+            setTimeout(closeModal, 500);
+        });
+    });
+})();
 </script>
 </body>
 </html>
