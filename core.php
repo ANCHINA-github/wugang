@@ -260,11 +260,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         if (isset($user['id']) && $user['id'] === $id && isset($user['password']) && $user['password'] === $password) {
             $userFound = true;
             $userInfo = [
-                'id' => $user['id'],
-                'pname' => $user['pname'],
-                'gender' => $user['gender'],
-                'portrait' => $user['portrait']
-            ];
+    'id' => $user['id'],
+    'pname' => $user['pname'],
+    'gender' => $user['gender'],
+    'portrait' => $user['portrait'],
+    'core_bkimg' => isset($user['core_bkimg']) ? $user['core_bkimg'] : ''
+];
             break;
         }
     }
@@ -324,12 +325,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     foreach ($rootData as $user) {
         if (isset($user['id']) && $user['id'] === $id) {
             $found = true;
-            $userInfo = [
-                'id' => $user['id'],
-                'pname' => $user['pname'],
-                'gender' => $user['gender'],
-                'portrait' => $user['portrait']
-            ];
+           $userInfo = [
+    'id' => $user['id'],
+    'pname' => $user['pname'],
+    'gender' => $user['gender'],
+    'portrait' => $user['portrait'],
+    'core_bkimg' => isset($user['core_bkimg']) ? $user['core_bkimg'] : ''
+];
             break;
         }
     }
@@ -342,9 +344,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     exit;
 }
 
-// 首页浏览背景图上传（登录/未登录都能用，只存 img/core_bkimg，完全不碰 root.json）
+// 首页浏览背景图上传（仅登录用户，存 root.json 的 core_bkimg 字段，自动删旧文件）
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'upload_core_background') {
     header('Content-Type: application/json; charset=utf-8');
+
+    $uid = isset($_POST['id']) ? trim((string)$_POST['id']) : '';
+    if ($uid === '') {
+        echo json_encode(['status' => 'error', 'msg' => '请先登录']); exit;
+    }
+
+    if (!is_file($rootJsonPath)) {
+        echo json_encode(['status' => 'error', 'msg' => '数据文件不存在']); exit;
+    }
+    $rootData = json_decode(file_get_contents($rootJsonPath), true);
+    if (!is_array($rootData)) {
+        echo json_encode(['status' => 'error', 'msg' => '数据读取失败']); exit;
+    }
+
+    $idx = -1;
+    foreach ($rootData as $i => $u) {
+        if (isset($u['id']) && (string)$u['id'] === $uid) { $idx = $i; break; }
+    }
+    if ($idx < 0) {
+        echo json_encode(['status' => 'error', 'msg' => '用户不存在']); exit;
+    }
 
     if (!isset($_FILES['background']) || $_FILES['background']['error'] === UPLOAD_ERR_NO_FILE) {
         echo json_encode(['status' => 'error', 'msg' => '请选择一张背景图']); exit;
@@ -358,23 +381,78 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     $allow = [IMAGETYPE_JPEG => 'jpg', IMAGETYPE_PNG => 'png', IMAGETYPE_GIF => 'gif', IMAGETYPE_WEBP => 'webp'];
     if (!$info || !isset($allow[$info[2]])) { echo json_encode(['status' => 'error', 'msg' => '仅支持 JPG / PNG / GIF / WEBP']); exit; }
 
-    // 独立目录：img/core_bkimg，与「我的」页面的 img/profile_bkimg 完全分开
     $bgDir = __DIR__ . '/img/core_bkimg';
     if (!is_dir($bgDir) && !@mkdir($bgDir, 0755, true)) { echo json_encode(['status' => 'error', 'msg' => '背景目录创建失败']); exit; }
     if (!is_writable($bgDir)) { echo json_encode(['status' => 'error', 'msg' => '背景目录不可写']); exit; }
 
     $ext   = $allow[$info[2]];
-    $fname = 'core_' . time() . '_' . bin2hex(random_bytes(8)) . '.' . $ext;
+    $safeUid = preg_replace('/[^0-9a-zA-Z_-]/', '', $uid);
+    $fname = 'core_' . $safeUid . '_' . time() . '_' . bin2hex(random_bytes(4)) . '.' . $ext;
     $dest  = $bgDir . '/' . $fname;
 
     if (!@move_uploaded_file($f['tmp_name'], $dest)) { echo json_encode(['status' => 'error', 'msg' => '背景保存失败']); exit; }
 
-    // 超过 1MB 自动压缩（用文件里已有的 compressImage 函数）
-    compressImage($dest);
+    // 压缩兜底：无 GD 或压缩异常都不会污染 JSON
+    if (extension_loaded('gd') && function_exists('imagecreatefromjpeg')) {
+        ob_start();
+        @compressImage($dest);
+        ob_end_clean();
+    }
 
     $bgUrl = 'img/core_bkimg/' . $fname;
 
+    // 删除该用户的旧文件
+    if (!empty($rootData[$idx]['core_bkimg'])) {
+        $old = __DIR__ . '/' . $rootData[$idx]['core_bkimg'];
+        if (is_file($old)) @unlink($old);
+    }
+
+    $rootData[$idx]['core_bkimg'] = $bgUrl;
+
+    // 原子写回
+    $tmp = $rootJsonPath . '.tmp';
+    if (@file_put_contents($tmp, json_encode($rootData, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), LOCK_EX) === false) {
+        @unlink($dest);
+        echo json_encode(['status' => 'error', 'msg' => '数据写入失败']); exit;
+    }
+    if (!@rename($tmp, $rootJsonPath)) {
+        @unlink($tmp); @unlink($dest);
+        echo json_encode(['status' => 'error', 'msg' => '数据保存失败']); exit;
+    }
+
     echo json_encode(['status' => 'success', 'msg' => '背景已更新', 'background' => $bgUrl]);
+    exit;
+}
+
+// 恢复默认背景（删除用户的自定义背景）
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'remove_core_background') {
+    header('Content-Type: application/json; charset=utf-8');
+
+    $uid = isset($_POST['id']) ? trim((string)$_POST['id']) : '';
+    if ($uid === '') { echo json_encode(['status' => 'error', 'msg' => '请先登录']); exit; }
+
+    $rootData = json_decode(file_get_contents($rootJsonPath), true);
+    if (!is_array($rootData)) { echo json_encode(['status' => 'error', 'msg' => '数据读取失败']); exit; }
+
+    $updated = false;
+    foreach ($rootData as &$u) {
+        if (isset($u['id']) && (string)$u['id'] === $uid) {
+            if (!empty($u['core_bkimg'])) {
+                $old = __DIR__ . '/' . $u['core_bkimg'];
+                if (is_file($old)) @unlink($old);
+            }
+            $u['core_bkimg'] = '';
+            $updated = true;
+            break;
+        }
+    }
+    unset($u);
+
+    if (!$updated) { echo json_encode(['status' => 'error', 'msg' => '用户不存在']); exit; }
+
+    file_put_contents($rootJsonPath, json_encode($rootData, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), LOCK_EX);
+
+    echo json_encode(['status' => 'success', 'msg' => '已恢复默认背景']);
     exit;
 }
 
@@ -1220,8 +1298,8 @@ body.has-user-bg::before {
     z-index: -1;
     pointer-events: none;
     background: linear-gradient(180deg,
-        rgba(255, 251, 214, 0.04) 0%,
-        rgba(255, 251, 214, 0.15) 100%);
+        rgba(255, 251, 214, 0) 0%,
+        rgba(255, 251, 214, 0) 100%);
     transition: background 0.3s ease;
 }
 @media (prefers-color-scheme: dark) {
@@ -1924,7 +2002,7 @@ document.addEventListener('DOMContentLoaded', function() {
     <div id="postTipOverlay" class="post-tip-overlay">
     <div class="liquid-glass-tip">
     <div class="tip-arrow"></div>
-    <p>发布你的第一条动态喵~</p>
+    <p>发布你的动态喵~</p>
     </div>
     </div>
 
@@ -2159,10 +2237,12 @@ document.addEventListener('DOMContentLoaded', function() {
 (function () {
     var API_URL = window.location.pathname;
     var MAX_SIZE = 5 * 1024 * 1024;
-    var LS_KEY = 'coreBkImg';   // localStorage 键名，纯本设备存储，不写 root.json
-    var DEFAULT_BG = 'img/core_bkimg/default_bg.jpg';   // ← 新增：默认背景图
+    var DEFAULT_BG = 'img/core_bkimg/default_bg.jpg';
 
-    // 应用背景（用 CSS 变量 + body class 覆盖 main.css 里的 body 背景）
+    function getStoredUser() {
+        try { return JSON.parse(localStorage.getItem('userInfo')); } catch (e) { return null; }
+    }
+
     function applyBackground(bg) {
         if (bg) {
             var safe = String(bg).replace(/"/g, '\\"').replace(/[\r\n]/g, '');
@@ -2174,16 +2254,49 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     }
 
+    function openLoginModal() {
+        if (typeof window.showModal === 'function') {
+            try { window.showModal('loginModal'); return; } catch (e) {}
+        }
+        var m = document.getElementById('loginModal');
+        if (m) m.classList.add('show');
+    }
+
+    // 从服务器同步最新 core_bkimg（只更新该字段，不覆盖其他 userInfo 内容）
+    function syncCoreBg() {
+        var u = getStoredUser();
+        if (!u || !u.id) return;
+
+        var fd = new FormData();
+        fd.append('action', 'get_user_info');
+        fd.append('id', u.id);
+        fetch(API_URL, { method: 'POST', body: fd, credentials: 'same-origin' })
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+                if (!d || d.status !== 'success' || !d.data) return;
+                if (d.data.core_bkimg === undefined) return;
+
+                var cur = getStoredUser() || {};
+                cur.core_bkimg = d.data.core_bkimg || '';
+                try { localStorage.setItem('userInfo', JSON.stringify(cur)); } catch (e) {}
+
+                applyBackground(cur.core_bkimg || DEFAULT_BG);
+            })
+            .catch(function () {});
+    }
+
     document.addEventListener('DOMContentLoaded', function () {
         var btn = document.getElementById('bgSettingBtn');
         if (!btn) return;
 
-        // ============ 1. 页面加载时应用已保存的背景（无则用默认图） ============
-        var savedBg = DEFAULT_BG;
-        try { savedBg = localStorage.getItem(LS_KEY) || DEFAULT_BG; } catch (e) {}
-        applyBackground(savedBg);
+        // ============ 1. 页面加载：先应用本地缓存，再向服务器同步 ============
+        var u0 = getStoredUser();
+        var initBg = DEFAULT_BG;
+        if (u0 && u0.id && u0.core_bkimg) initBg = u0.core_bkimg;
+        applyBackground(initBg);
+        syncCoreBg();
 
-        // ============ 2. 弹层逻辑 ============
+        // ============ 2. 弹层 ============
         var modal       = document.getElementById('bgSettingModal');
         var closeBtn    = document.getElementById('bgSettingClose');
         var previewBox  = document.getElementById('bgPreviewBox');
@@ -2210,11 +2323,9 @@ document.addEventListener('DOMContentLoaded', function() {
             if (pendingUrl) { URL.revokeObjectURL(pendingUrl); pendingUrl = null; }
             fileInput.value = '';
 
-            var cur = '';
-            try { cur = localStorage.getItem(LS_KEY) || ''; } catch (e) {}
-
-            if (cur) {
-                previewImg.src = cur;
+            var cur = getStoredUser() || {};
+            if (cur.core_bkimg) {
+                previewImg.src = cur.core_bkimg;
                 previewImg.style.display = 'block';
                 previewHint.style.display = 'none';
             } else {
@@ -2236,7 +2347,15 @@ document.addEventListener('DOMContentLoaded', function() {
             document.body.style.overflow = '';
         }
 
-        btn.addEventListener('click', openModal);
+        // ============ 3. 点击按钮：未登录 → 弹登录框 ============
+        btn.addEventListener('click', function () {
+            var u = getStoredUser();
+            if (!u || !u.id) {
+                openLoginModal();
+                return;
+            }
+            openModal();
+        });
 
         if (closeBtn) closeBtn.addEventListener('click', closeModal);
 
@@ -2266,12 +2385,19 @@ document.addEventListener('DOMContentLoaded', function() {
             setTip('');
         });
 
-        // ============ 3. 保存 ============
+        // ============ 4. 保存 ============
         if (saveBtn) saveBtn.addEventListener('click', function () {
+            var u = getStoredUser();
+            if (!u || !u.id) {
+                closeModal();
+                openLoginModal();
+                return;
+            }
             if (!pendingFile) { setTip('请先点击上方区域选择图片'); return; }
 
             var fd = new FormData();
             fd.append('action', 'upload_core_background');
+            fd.append('id', u.id);
             fd.append('background', pendingFile);
 
             saveBtn.disabled = true;
@@ -2283,16 +2409,20 @@ document.addEventListener('DOMContentLoaded', function() {
                     return r.text().then(function (t) {
                         var d;
                         try { d = JSON.parse(t); }
-                        catch (err) { throw new Error('服务器返回异常'); }
+                        catch (err) {
+                            // 把服务器原文暴露出来，便于定位
+                            console.error('上传响应不是 JSON：', t.substring(0, 300));
+                            throw new Error('服务器返回异常');
+                        }
                         return d;
                     });
                 })
                 .then(function (d) {
                     if (!d || d.status !== 'success') throw new Error((d && d.msg) || '保存失败');
 
-                    // 只写 localStorage，绝不碰 root.json
-                    try { localStorage.setItem(LS_KEY, d.background); } catch (e) {}
-                    applyBackground(d.background);
+                    u.core_bkimg = d.background || '';
+                    try { localStorage.setItem('userInfo', JSON.stringify(u)); } catch (e) {}
+                    applyBackground(u.core_bkimg || DEFAULT_BG);
 
                     saveBtn.disabled = false;
                     saveBtn.textContent = '保存背景';
@@ -2307,12 +2437,38 @@ document.addEventListener('DOMContentLoaded', function() {
                 });
         });
 
-        // ============ 4. 恢复默认 ============
+        // ============ 5. 恢复默认 ============
         if (resetBtn) resetBtn.addEventListener('click', function () {
-            try { localStorage.removeItem(LS_KEY); } catch (e) {}
-            applyBackground(DEFAULT_BG);               // ← 改成默认图
-            setTip('已恢复默认背景', true);
-            setTimeout(closeModal, 500);
+            var u = getStoredUser();
+            if (!u || !u.id) { closeModal(); return; }
+
+            var fd = new FormData();
+            fd.append('action', 'remove_core_background');
+            fd.append('id', u.id);
+
+            resetBtn.disabled = true;
+            resetBtn.textContent = '处理中…';
+            setTip('');
+
+            fetch(API_URL, { method: 'POST', body: fd, credentials: 'same-origin' })
+                .then(function (r) { return r.json(); })
+                .then(function (d) {
+                    if (!d || d.status !== 'success') throw new Error((d && d.msg) || '操作失败');
+
+                    u.core_bkimg = '';
+                    try { localStorage.setItem('userInfo', JSON.stringify(u)); } catch (e) {}
+                    applyBackground(DEFAULT_BG);
+
+                    resetBtn.disabled = false;
+                    resetBtn.textContent = '恢复默认';
+                    setTip('已恢复默认背景', true);
+                    setTimeout(closeModal, 500);
+                })
+                .catch(function (err) {
+                    resetBtn.disabled = false;
+                    resetBtn.textContent = '恢复默认';
+                    setTip(err && err.message ? err.message : '网络错误，请稍后重试');
+                });
         });
     });
 })();

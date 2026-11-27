@@ -299,8 +299,8 @@ $currentPage = basename(__FILE__, '.php');
             /* 浅色模式：偏白遮罩，让深色文字读得清 */
             background: linear-gradient(
                 180deg,
-                rgba(255, 255, 255, .55) 0%,
-                rgba(255, 251, 214, .85) 100%
+                rgba(255, 255, 255, 0) 0%,
+                rgba(0, 0, 0, 0.5) 100%
             );
             transition: background .25s ease;
         }
@@ -714,8 +714,8 @@ $currentPage = basename(__FILE__, '.php');
             z-index: -1;
             pointer-events: none;
             background: linear-gradient(180deg,
-                rgba(255, 251, 214, 0.18) 0%,
-                rgba(255, 251, 214, 0.45) 100%);
+                rgba(255, 251, 214, 0) 0%,
+                rgba(255, 251, 214, 0) 100%);
             transition: background 0.3s ease;
         }
         html[data-theme="dark"] body.has-user-bg::before {
@@ -1355,14 +1355,13 @@ $currentPage = basename(__FILE__, '.php');
                 window.location.href = 'cancel.php?uid=' + encodeURIComponent(userInfo.id);
             }
         }
-        // ---------- 应用首页共享的背景图（读 localStorage.coreBkImg） ----------
+        // ---------- 应用首页共享的背景图（读 userInfo.core_bkimg） ----------
         (function () {
-            var LS_KEY = 'coreBkImg';
-            var bg = '';
-            try { bg = localStorage.getItem(LS_KEY) || ''; } catch (e) {}
-            if (!bg) return;
+            var user = null;
+            try { user = JSON.parse(localStorage.getItem('userInfo') || 'null'); } catch (e) {}
+            if (!user || !user.id || !user.core_bkimg) return;
 
-            var safe = String(bg).replace(/"/g, '\\"').replace(/[\r\n]/g, '');
+            var safe = String(user.core_bkimg).replace(/"/g, '\\"').replace(/[\r\n]/g, '');
             document.documentElement.style.setProperty('--user-bg-img', 'url("' + safe + '")');
             document.body.classList.add('has-user-bg');
         })();
